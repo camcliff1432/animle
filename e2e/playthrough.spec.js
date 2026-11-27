@@ -36,6 +36,12 @@ async function paintStroke(page) {
   await page.mouse.up();
 }
 
+/** The map's current zoom level, read from the transform d3 puts on the map layer. */
+const mapScale = (page) => page.locator("#habitat-svg > g").first().evaluate(g => {
+  const m = /scale\(([\d.]+)/.exec(g.getAttribute("transform") || "");
+  return m ? Number(m[1]) : 1;
+});
+
 const openMenuItem = async (page, name) => {
   await page.getByRole("button", { name: "Open the menu" }).click();
   await page.getByRole("dialog", { name: "Menu" }).getByRole("button", { name }).click();
@@ -57,8 +63,11 @@ test("a full daily game, then practice, keeps stats and progress straight", asyn
   await noSidewaysScroll(page);
 
   // ---- Round 1 ----
-  const attempts = page.locator("#attempts-dots");
+  // Guesses left shows in one place only: beside the guess box.
+  const attempts = page.locator("#attempts-dots-input");
   await expect(attempts).toHaveAttribute("aria-label", "5 attempts left");
+  await expect(page.locator("[id^=attempts-dots]")).toHaveCount(1);
+  await expect(page.getByText("Guesses left", { exact: true })).toHaveCount(1);
   await expect(page.locator("#animal-image")).toHaveJSProperty("complete", true);
   expect(await page.locator("#animal-image").getAttribute("src")).not.toContain(animal.id);
 
@@ -72,9 +81,8 @@ test("a full daily game, then practice, keeps stats and progress straight", asyn
   await expect(page.locator("#clue-diet")).toContainText("Locked");
   await guess(page, WRONG);
   await expect(attempts).toHaveAttribute("aria-label", "4 attempts left");
-  // The same count sits beside the guess box, so it stays in view with the keyboard open.
-  await expect(page.locator("#attempts-dots-input")).toHaveAttribute("aria-label", "4 attempts left");
-  await expect(page.locator("#attempts-dots-input")).toBeInViewport();
+  // The count sits beside the guess box, so it stays in view with the keyboard open.
+  await expect(attempts).toBeInViewport();
   await expect(page.locator("#clue-diet")).toHaveText(animal.diet);
   await expect(page.locator("#clue-size")).toContainText("Locked");
   const expected = { genus: "Same genus", family: "Same family", order: "Same order", class: "Same class only", none: "Different class" }[wrongLevel(animal)];
@@ -90,8 +98,12 @@ test("a full daily game, then practice, keeps stats and progress straight", asyn
   await input.press("Enter");
   await expect(page.locator("#round1-title")).toHaveText(animal.name);
   await expect(page.locator("#round1-points")).toHaveText("+425");
+  // The result card is at the top of the round and scrolled into view, with Next focused.
+  const next = page.getByRole("button", { name: "Next: Estimate Population" });
+  await expect(next).toBeInViewport();
+  await expect(next).toBeFocused();
   await noSidewaysScroll(page);
-  await page.getByRole("button", { name: "Next: Estimate Population" }).click();
+  await next.click();
 
   // ---- Round 2 ----
   const lockIn = page.getByRole("button", { name: "Lock In Population Estimate" });
@@ -120,7 +132,6 @@ test("a full daily game, then practice, keeps stats and progress straight", asyn
   await page.getByRole("button", { name: "Undo" }).click();
   await expect(page.locator("#map-count")).toHaveText("0 cells");
   await paintStroke(page);
-  await page.getByRole("button", { name: "Africa" }).click();
   await noSidewaysScroll(page);
   await submitRange.click();
   await expect(page.locator("#round3-result")).toBeVisible();
@@ -192,9 +203,9 @@ test("a game in progress resumes mid-round after a reload", async ({ page }) => 
   await page.goto("/");
   await page.keyboard.press("Escape");
   await guess(page, WRONG);
-  await expect(page.locator("#attempts-dots")).toHaveAttribute("aria-label", "4 attempts left");
+  await expect(page.locator("#attempts-dots-input")).toHaveAttribute("aria-label", "4 attempts left");
   await page.reload();
-  await expect(page.locator("#attempts-dots")).toHaveAttribute("aria-label", "4 attempts left");
+  await expect(page.locator("#attempts-dots-input")).toHaveAttribute("aria-label", "4 attempts left");
   await expect(page.locator("#previous-guesses-list")).toContainText(WRONG);
 });
 
@@ -398,7 +409,7 @@ test("the game still works when the browser blocks storage", async ({ page }) =>
   await expect(page.getByText("progress and streaks will not be saved")).toBeVisible();
   await page.keyboard.press("Escape");
   await guess(page, WRONG);
-  await expect(page.locator("#attempts-dots")).toHaveAttribute("aria-label", "4 attempts left");
+  await expect(page.locator("#attempts-dots-input")).toHaveAttribute("aria-label", "4 attempts left");
 });
 
 test("the leaderboard, friends and sign-in screens are marked as coming soon", async ({ page }) => {
@@ -430,4 +441,122 @@ test("the leaderboard, friends and sign-in screens are marked as coming soon", a
   await noSidewaysScroll(page);
   await account.getByRole("button", { name: "Get a backup code" }).click();
   await expect(page.getByRole("dialog", { name: "My zoo" })).toBeVisible();
+});
+
+test.describe("on a 390px phone", () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test("the guess box sits right under the photo, and Next is in view when the round ends", async ({ page }) => {
+    await page.goto("/");
+    await page.keyboard.press("Escape");
+    const input = page.locator("#animal-guess-input");
+    // No scrolling needed to start guessing.
+    await expect(input).toBeInViewport();
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
+    // Order down the page: photo, guess box, guesses list, field notes.
+    const top = async (sel) => (await page.locator(sel).boundingBox()).y;
+    await guess(page, WRONG);
+    const photo = await top("#animal-image");
+    const box = await top("#round1-input-area");
+    const guesses = await top("#previous-guesses-container");
+    const notes = await top("#clue-class");
+    expect(photo).toBeLessThan(box);
+    expect(box).toBeLessThan(guesses);
+    expect(guesses).toBeLessThan(notes);
+
+    // Finish the round from further down the page: the result card comes into view.
+    await page.locator("#clue-last").scrollIntoViewIfNeeded();
+    const skip = page.locator("button[data-action=skip-guess]");
+    for (let i = 0; i < 4; i++) await skip.click();
+    const next = page.getByRole("button", { name: "Next: Estimate Population" });
+    await expect(next).toBeInViewport();
+    expect((await next.boundingBox()).y).toBeLessThan(await top("#animal-image"));
+    await noSidewaysScroll(page);
+  });
+
+  test("the map tools share one row, the help folds away, and the map gets the room", async ({ page }) => {
+    await page.goto("/");
+    await page.keyboard.press("Escape");
+    await guess(page, todaysAnimal().name);
+    await page.getByRole("button", { name: "Next: Estimate Population" }).click();
+    await page.getByRole("button", { name: "~1,000", exact: true }).click();
+    await page.getByRole("button", { name: "Lock In Population Estimate" }).click();
+    await page.getByRole("button", { name: "Next: Map Native Habitat Range" }).click();
+    await expect(page.locator("#habitat-svg #cell-mesh")).toBeAttached();
+
+    // Paint, Erase, Move, Undo, Clear and the help button all on one line.
+    const tools = ["Paint", "Erase", "Move", "Undo", "Clear all painted cells", "How to paint the map"];
+    for (const name of tools) await expect(page.getByRole("button", { name, exact: true })).toBeVisible();
+    // Measured in one go, since the page may still be scrolling to the top of the round.
+    const tops = await page.locator("#map-toolbar button").evaluateAll(buttons => buttons.map(b => Math.round(b.getBoundingClientRect().top)));
+    expect(tops).toHaveLength(tools.length);
+    expect(new Set(tops).size, `tool tops: ${tops}`).toBe(1);
+    // ...and none of them is cut off at the edge of the card.
+    const spare = await page.locator("#map-controls").evaluate(row => row.getBoundingClientRect().right - row.querySelector("#map-toolbar button:last-of-type").getBoundingClientRect().right);
+    expect(spare).toBeGreaterThan(0);
+
+    // The opening view fills the map box's height with the globe, not a thin strip in the middle.
+    const globeCover = () => page.evaluate(() => {
+      const box = document.getElementById("habitat-map-container").getBoundingClientRect();
+      const globe = document.querySelector("#habitat-svg > g > path").getBoundingClientRect();
+      return Math.min(globe.bottom, box.bottom) - Math.max(globe.top, box.top) > 0 ? (Math.min(globe.bottom, box.bottom) - Math.max(globe.top, box.top)) / box.height : 0;
+    });
+    await expect.poll(globeCover).toBeGreaterThan(0.9);
+    const homeScale = await mapScale(page);
+    expect(homeScale).toBeGreaterThan(2);
+    // Pinching out (here: the minus key) still reaches the whole world; the 0 key brings the opening view back.
+    await page.locator("#habitat-map-container").focus();
+    await expect.poll(async () => {
+      await page.keyboard.press("-");
+      await page.waitForTimeout(300); // let each zoom step finish
+      return mapScale(page);
+    }).toBeLessThan(1.05);
+    await page.keyboard.press("0");
+    await expect.poll(() => mapScale(page)).toBeCloseTo(homeScale, 1);
+    await expect.poll(globeCover).toBeGreaterThan(0.9);
+
+    // First visit: the help is open. The info button folds it away.
+    const help = page.locator("#map-instruction");
+    const toggle = page.getByRole("button", { name: "How to paint the map" });
+    await expect(help).toBeVisible();
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await toggle.click();
+    await expect(help).toBeHidden();
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+
+    // The map takes over half the screen, and Submit Range sits right below it.
+    const map = await page.locator("#habitat-map-container").boundingBox();
+    expect(map.height).toBeGreaterThan(844 * 0.5);
+    const submit = page.getByRole("button", { name: "Submit Range" });
+    await submit.scrollIntoViewIfNeeded();
+    await expect(submit).toBeInViewport();
+    await expect(page.locator("#round3-submit-area #map-count")).toHaveText("0 cells");
+    await noSidewaysScroll(page);
+
+    // After the first visit the help starts folded, but can still be opened.
+    await page.reload();
+    await expect(page.locator("#habitat-svg #cell-mesh")).toBeAttached();
+    await expect(help).toBeHidden();
+    await toggle.click();
+    await expect(help).toBeVisible();
+  });
+});
+
+test("zoom buttons show for a mouse, and pinching replaces them on touch screens", async ({ page }, testInfo) => {
+  await page.goto("/");
+  await page.keyboard.press("Escape");
+  await guess(page, todaysAnimal().name);
+  await page.getByRole("button", { name: "Next: Estimate Population" }).click();
+  await page.getByRole("button", { name: "~1,000", exact: true }).click();
+  await page.getByRole("button", { name: "Lock In Population Estimate" }).click();
+  await page.getByRole("button", { name: "Next: Map Native Habitat Range" }).click();
+  const zoomIn = page.getByRole("button", { name: "Zoom in" });
+  if (testInfo.project.use.hasTouch) await expect(zoomIn).toBeHidden();
+  else {
+    await expect(zoomIn).toBeVisible();
+    await expect(page.locator("#habitat-svg #cell-mesh")).toBeAttached();
+    if ((page.viewportSize()?.width ?? 0) >= 640) expect(await mapScale(page)).toBe(1); // desktop opens on the whole world
+    await zoomIn.click();
+    await expect.poll(() => mapScale(page)).toBeGreaterThan(1.2);
+  }
 });

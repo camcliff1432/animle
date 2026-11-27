@@ -13,18 +13,6 @@ import {
 const countries = feature(worldTopo, worldTopo.objects.countries);
 const MAX_ZOOM = 14;
 
-/** Preset views: [west, south, east, north] in degrees. */
-export const REGIONS = {
-  world: null,
-  "north-america": [-168, 7, -52, 72],
-  "south-america": [-82, -56, -34, 13],
-  europe: [-25, 35, 45, 71],
-  africa: [-18, -35, 52, 38],
-  asia: [45, 5, 150, 75],
-  oceania: [110, -48, 180, 0],
-  arctic: [-180, 58, 180, 85]
-};
-
 const placeCache = new Map();
 /** The country a cell's centre falls in, or "open sea". */
 export function placeName(id) {
@@ -90,9 +78,35 @@ export function createHabitatMap({ container, svgEl, onChange, announce }) {
     render();
   }
 
+  /**
+   * The part of map space the svg actually shows. The viewBox is the 2:1 world, centred with
+   * "meet", so a box taller than 2:1 (phones) shows extra map above and below it.
+   */
+  function visibleBox() {
+    const { width, height } = svgEl.getBoundingClientRect();
+    if (!width || !height) return [[0, 0], [MAP_W, MAP_H]];
+    const s = Math.min(width / MAP_W, height / MAP_H);
+    const w = width / s, h = height / s;
+    return [[(MAP_W - w) / 2, (MAP_H - h) / 2], [(MAP_W + w) / 2, (MAP_H + h) / 2]];
+  }
+
+  /**
+   * The opening ("World") view. Where the box is much taller than the 2:1 world (phones), the
+   * globe is scaled to fill the box's height ("cover"), centred on about 20°E so Europe and
+   * Africa sit in the middle. Elsewhere it is the whole world ("contain"). View only.
+   */
+  function homeTransform() {
+    const [[, y0], [, y1]] = visibleBox();
+    const k = Math.min(MAX_ZOOM, (y1 - y0) / MAP_H);
+    if (k < 1.1) return zoomIdentity;
+    const [cx] = projection([20, 0]);
+    return zoomIdentity.translate(MAP_W / 2 - k * cx, MAP_H / 2 - k * (MAP_H / 2)).scale(k);
+  }
+
   function fitBox(minX, minY, maxX, maxY, duration = 500, pad = 0.75) {
     if (!svg) return;
-    const scale = Math.max(1, Math.min(MAX_ZOOM, pad / Math.max((maxX - minX) / MAP_W, (maxY - minY) / MAP_H, 0.02)));
+    const [[x0, y0], [x1, y1]] = visibleBox();
+    const scale = Math.max(1, Math.min(MAX_ZOOM, pad / Math.max((maxX - minX) / (x1 - x0), (maxY - minY) / (y1 - y0), 0.02)));
     const t = zoomIdentity.translate(MAP_W / 2 - scale * (minX + maxX) / 2, MAP_H / 2 - scale * (minY + maxY) / 2).scale(scale);
     svg.transition().duration(duration).call(zoomBehavior.transform, t);
   }
@@ -180,7 +194,7 @@ export function createHabitatMap({ container, svgEl, onChange, announce }) {
     // right-drag, Space-drag or Move mode pan and zoom.
     zoomBehavior = d3zoom()
       .scaleExtent([1, MAX_ZOOM])
-      .extent([[0, 0], [MAP_W, MAP_H]])
+      .extent(visibleBox)
       .translateExtent([[-60, -40], [MAP_W + 60, MAP_H + 40]])
       .filter((event) => {
         if (event.type === "wheel") return true;
@@ -233,6 +247,7 @@ export function createHabitatMap({ container, svgEl, onChange, announce }) {
     render();
     notify();
     if (locked) fitToCells([...target, ...painted], 0);
+    else svg.call(zoomBehavior.transform, homeTransform());
   }
 
   return {
@@ -268,16 +283,7 @@ export function createHabitatMap({ container, svgEl, onChange, announce }) {
     },
     zoomBy(factor) { if (svg) svg.transition().duration(250).call(zoomBehavior.scaleBy, factor); },
     panBy(dx, dy) { if (svg) svg.transition().duration(220).call(zoomBehavior.translateBy, dx / k, dy / k); },
-    reset() { if (svg) svg.transition().duration(300).call(zoomBehavior.transform, zoomIdentity); },
-    showRegion(name) {
-      const box = REGIONS[name];
-      if (!box) { this.reset(); return; }
-      const [w, s, e, n] = box;
-      const pts = [];
-      for (let lng = w; lng <= e; lng += (e - w) / 8) for (const lat of [s, (s + n) / 2, n]) pts.push(projection([lng, lat]));
-      const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
-      fitBox(Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys), 450, 0.95);
-    },
+    reset() { if (svg) svg.transition().duration(300).call(zoomBehavior.transform, homeTransform()); },
     /** Keyboard control. Returns true when the key was used. */
     handleKey(event) {
       const arrows = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down" };

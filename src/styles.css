@@ -30,6 +30,16 @@ button, [role="option"] {
   min-height: 44px;
   min-width: 44px;
 }
+/* Icon-only buttons in a tight row: full-height tap target, a little narrower. */
+.btn-icon {
+  min-height: 44px;
+  min-width: 40px;
+}
+@media (max-width: 374px) {
+  .btn-icon { min-width: 36px; }
+}
+/* The map tools stay one row: buttons keep their size (labels drop to icons on narrow phones). */
+#map-toolbar > button { flex-shrink: 0; }
 
 /* Custom range slider */
 input[type="range"] {
@@ -79,7 +89,8 @@ input[type="range"].is-unset::-moz-range-thumb {
   opacity: 0.45;
 }
 
-/* Map: the world at its natural 2:1 shape, a little taller on phones so there is room to paint. */
+/* Map: the world at its natural 2:1 shape on wide screens. On phones it is much taller than
+   that, so zoomed-in regions fill the space; the map code fits views to the real box. */
 #habitat-map-container {
   width: 100%;
   aspect-ratio: 1000 / 487;
@@ -92,6 +103,15 @@ input[type="range"].is-unset::-moz-range-thumb {
   user-select: none;
   -webkit-user-select: none;
   touch-action: none;
+}
+@media (max-width: 639px) {
+  #habitat-map-container {
+    aspect-ratio: auto;
+    height: 58vh;
+    height: 58svh;
+    min-height: 300px;
+    max-height: 560px;
+  }
 }
 #habitat-svg {
   width: 100%;

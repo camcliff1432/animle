@@ -308,7 +308,7 @@ function hydrate() {
 
   $("r3-animal-name").textContent = a.name;
   const submitted = appState.r3Submitted;
-  for (const id of ["map-toolbar", "map-instruction", "round3-submit-area"]) $(id).classList.toggle("hidden", submitted);
+  showPaintingControls(!submitted);
   $("round3-result").classList.toggle("hidden", !submitted);
   $("map-legend").classList.toggle("hidden", !submitted);
   if (submitted) fillRound3Result();
@@ -547,6 +547,7 @@ function submitAnimalGuess() {
   finishRoundOneIfOver();
   renderRound1();
   saveProgress();
+  revealRoundOneResult();
 }
 
 function skipAnimalGuess() {
@@ -558,6 +559,15 @@ function skipAnimalGuess() {
   finishRoundOneIfOver();
   renderRound1();
   saveProgress();
+  revealRoundOneResult();
+}
+
+/** When the round has just ended, bring the result card (at the top of the round) into view and focus Next. */
+function revealRoundOneResult() {
+  if (!roundOneOver()) return;
+  const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  window.scrollTo({ top: 0, behavior: reduced ? "auto" : "smooth" });
+  $("round1-next").focus({ preventScroll: true });
 }
 
 function renderRound1() {
@@ -566,17 +576,14 @@ function renderRound1() {
   const done = roundOneOver();
   const remaining = done ? 0 : MAX_GUESSES - used;
 
-  // The same dots show at the top of the card and beside the guess box, so they stay in view
-  // while the phone keyboard is open.
-  for (const id of ["attempts-dots", "attempts-dots-input"]) {
-    const dots = $(id);
-    dots.setAttribute("aria-label", `${remaining} ${remaining === 1 ? "attempt" : "attempts"} left`);
-    dots.replaceChildren(...Array.from({ length: MAX_GUESSES }, (_, i) => {
-      const dot = document.createElement("span");
-      dot.className = `w-3 h-3 rounded-full ${i < remaining ? "bg-forest-700" : "bg-parchment-300"}`;
-      return dot;
-    }));
-  }
+  // The dots sit beside the guess box, so they stay in view while the phone keyboard is open.
+  const dots = $("attempts-dots-input");
+  dots.setAttribute("aria-label", `${remaining} ${remaining === 1 ? "attempt" : "attempts"} left`);
+  dots.replaceChildren(...Array.from({ length: MAX_GUESSES }, (_, i) => {
+    const dot = document.createElement("span");
+    dot.className = `w-3 h-3 rounded-full ${i < remaining ? "bg-forest-700" : "bg-parchment-300"}`;
+    return dot;
+  }));
 
   showPhoto(photoLevel());
 
@@ -620,7 +627,7 @@ function renderRound1() {
   const result = $("round1-result");
   result.classList.toggle("hidden", !done);
   if (done) {
-    result.className = `rounded-xl p-4 border space-y-3 ${appState.r1Solved ? "border-emerald-300 bg-emerald-50/90" : "border-amber-300 bg-amber-50/90"}`;
+    result.className = `md:col-span-12 rounded-xl p-4 border space-y-3 ${appState.r1Solved ? "border-emerald-300 bg-emerald-50/90" : "border-amber-300 bg-amber-50/90"}`;
     const badge = $("round1-badge");
     badge.textContent = appState.r1Solved ? "Identified" : "Animal revealed";
     badge.className = `inline-block text-xs font-bold uppercase tracking-wider px-2 py-0.5 rounded mb-1 ${appState.r1Solved ? "bg-emerald-200 text-emerald-900" : "bg-amber-200 text-amber-900"}`;
@@ -754,14 +761,37 @@ const habitatMap = createHabitatMap({
 
 function setDrawMode(mode) {
   habitatMap.setMode(mode);
-  const active = "px-3 rounded-lg text-xs font-semibold flex items-center gap-1.5 bg-forest-800 text-white shadow-sm transition";
-  const idle = "px-3 rounded-lg text-xs font-semibold flex items-center gap-1.5 bg-white text-parchment-900 border border-parchment-300 hover:bg-parchment-200 transition";
+  const active = "btn-icon px-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1 bg-forest-800 text-white shadow-sm transition";
+  const idle = "btn-icon px-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1 bg-white text-parchment-900 border border-parchment-300 hover:bg-parchment-200 transition";
   for (const m of ["paint", "erase", "move"]) {
     const btn = $(`btn-mode-${m}`);
     btn.className = m === mode ? active : idle;
     btn.setAttribute("aria-pressed", m === mode ? "true" : "false");
   }
 }
+
+/** The tools, help and Submit only matter while painting. */
+function showPaintingControls(show) {
+  for (const id of ["map-controls", "round3-submit-area"]) $(id).classList.toggle("hidden", !show);
+  if (!show) setMapHelp(false);
+}
+
+function setMapHelp(open) {
+  $("map-instruction").classList.toggle("hidden", !open);
+  $("map-help-toggle").setAttribute("aria-expanded", open ? "true" : "false");
+}
+
+// The painting help is open on the player's first ever visit to round 3, and folded away after that.
+const MAP_HELP_KEY = "animle_map_help_seen";
+function openMapHelpOnFirstVisit() {
+  let seen = false;
+  try {
+    seen = localStorage.getItem(MAP_HELP_KEY) === "1";
+    if (!seen) localStorage.setItem(MAP_HELP_KEY, "1");
+  } catch { /* storage blocked: show the help every time */ }
+  setMapHelp(!seen);
+}
+
 
 // Keyboard painting: arrows move a cursor cell, Space paints it.
 mapContainer.addEventListener("keydown", (e) => {
@@ -787,7 +817,7 @@ function submitHabitatGuess() {
   appState.r3Score = score;
   appState.r3OverlapPct = pct;
 
-  for (const id of ["map-toolbar", "map-instruction", "round3-submit-area"]) $(id).classList.add("hidden");
+  showPaintingControls(false);
   $("round3-result").classList.remove("hidden");
   $("map-legend").classList.remove("hidden");
   fillRound3Result();
@@ -822,6 +852,7 @@ function goToStage(stage, persist = true) {
   if (persist) saveProgress();
   if (stage === 2) setPhoto($("r2-thumb"), photoUrl(appState.animal, FULL_PHOTO));
   if (stage === 3) {
+    if (!appState.r3Submitted) openMapHelpOnFirstVisit();
     // Wait a frame so the map container has its real size before drawing.
     requestAnimationFrame(() => {
       habitatMap.init({
@@ -1342,7 +1373,7 @@ const actions = {
   "undo-point": () => habitatMap.undo(),
   "clear-drawings": () => habitatMap.clear(),
   "map-zoom": (el) => habitatMap.zoomBy(Number(el.dataset.factor)),
-  "map-region": (el) => habitatMap.showRegion(el.dataset.region),
+  "toggle-map-help": (el) => setMapHelp(el.getAttribute("aria-expanded") !== "true"),
   "submit-habitat": submitHabitatGuess,
   "share": shareScorecard
 };

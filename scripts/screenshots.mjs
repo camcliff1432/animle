@@ -38,7 +38,9 @@ for (const [size, options] of [["phone", { ...devices["Pixel 7"], deviceScaleFac
   await page.getByRole("button", { name: "Next: Map Native Habitat Range" }).click();
   await page.waitForTimeout(600);
   await shot("3-map-world", true);
-  await page.getByRole("button", { name: "Asia", exact: true }).click();
+  // Zoom in a little (keyboard, so it works on phone and desktop) before painting.
+  await page.locator("#habitat-map-container").focus();
+  await page.keyboard.press("+");
   await page.waitForTimeout(700);
   const box = await page.locator("#habitat-map-container").boundingBox();
   await page.mouse.move(box.x + box.width * 0.35, box.y + box.height * 0.45);
